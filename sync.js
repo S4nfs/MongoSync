@@ -1,18 +1,46 @@
 import { MongoClient } from 'mongodb'
 import crypto from 'crypto'
+import fs from 'fs'
 
 if (!globalThis.crypto) {
   globalThis.crypto = crypto.webcrypto
 }
+
+// Needed when running outside Docker; in Compose these arrive via env_file.
+if (fs.existsSync('.env')) {
+  const envContent = fs.readFileSync('.env', 'utf8')
+  envContent.split('\n').forEach((line) => {
+    const match = line.match(/^\s*([\w.-]+)\s*=\s*(.*)?\s*$/)
+    if (match) {
+      const key = match[1]
+      let value = (match[2] || '').trim()
+      if (value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1)
+      if (value.startsWith("'") && value.endsWith("'")) value = value.slice(1, -1)
+      if (process.env[key] === undefined) process.env[key] = value
+    }
+  })
+}
+
 const ATLAS_URI = process.env.ATLAS_URI
 const LOCAL_URI = process.env.LOCAL_URI
 const DB_NAME = process.env.DB_NAME || 'test'
+
+if (!ATLAS_URI || !LOCAL_URI) {
+  console.error('❌ ATLAS_URI and LOCAL_URI must be set in the environment or in a .env file next to sync.js')
+  process.exit(1)
+}
 
 const MAX_RETRIES = 5
 const INITIAL_DELAY = 100
 
 // 🛡️ Ensure MongoDB Replica Set is initialized automatically
 async function ensureReplicaSet() {
+  // Only applies to the Docker-hosted rs0 cluster; a plain local mongod needs no setup.
+  if (!LOCAL_URI.includes('mongo1')) {
+    console.log('ℹ️ LOCAL_URI does not point at the Docker replica set. Skipping auto replica set setup.')
+    return
+  }
+
   const MONGO_USER = process.env.MONGO_USER
   const MONGO_PASS = process.env.MONGO_PASS
 
